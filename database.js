@@ -1,9 +1,19 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
-// Use a writable directory on Railway
-const dbPath = path.join(__dirname, 'aquamarine.db');
-const db = new sqlite3.Database(dbPath);
+console.log("📁 Initializing database...");
+
+// Use /tmp/ directory (writable on Railway)
+const dbPath = path.join('/tmp', 'aquamarine.db');
+console.log(`📁 Database path: ${dbPath}`);
+
+const db = new sqlite3.Database(dbPath, (err) => {
+  if (err) {
+    console.error("❌ Database connection error:", err.message);
+  } else {
+    console.log("✅ Database connected");
+  }
+});
 
 // Create users table
 db.run(`
@@ -14,7 +24,13 @@ db.run(`
     password TEXT NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )
-`);
+`, (err) => {
+  if (err) {
+    console.error("❌ Error creating users table:", err.message);
+  } else {
+    console.log("✅ Users table ready");
+  }
+});
 
 // Create products table
 db.run(`
@@ -26,8 +42,14 @@ db.run(`
     image_url TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )
-`);
+`, (err) => {
+  if (err) {
+    console.error("❌ Error creating products table:", err.message);
+  } else {
+    console.log("✅ Products table ready");
+  }
+});
 
-console.log('✅ Database connected and tables ready');
+console.log("✅ Database initialization complete");
 
 module.exports = db;
