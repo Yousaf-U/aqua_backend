@@ -3,11 +3,10 @@ const router = express.Router();
 const db = require('./database');
 const jwt = require('jsonwebtoken');
 
-// Secret key (must match server.js)
 const JWT_SECRET = 'your-super-secret-key-change-this';
 
 // ===== MIDDLEWARE: Check if user is logged in =====
-function isAuthenticated(req, res, next) {
+async function isAuthenticated(req, res, next) {
   const token = req.headers.authorization?.split(' ')[1];
 
   if (!token) {
@@ -24,24 +23,24 @@ function isAuthenticated(req, res, next) {
 }
 
 // ===== GET ALL USERS =====
-router.get('/users', isAuthenticated, (req, res) => {
-  db.all('SELECT id, username, email, created_at FROM users', (err, rows) => {
-    if (err) {
-      return res.status(500).json({ error: 'Database error' });
-    }
-    res.json({ users: rows });
-  });
+router.get('/users', isAuthenticated, async (req, res) => {
+  try {
+    const result = await db.query('SELECT id, username, email, created_at FROM users ORDER BY id DESC');
+    res.json({ users: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
 // ===== DELETE A USER =====
-router.delete('/users/:id', isAuthenticated, (req, res) => {
+router.delete('/users/:id', isAuthenticated, async (req, res) => {
   const userId = req.params.id;
-  db.run('DELETE FROM users WHERE id = ?', [userId], function(err) {
-    if (err) {
-      return res.status(500).json({ error: 'Could not delete user' });
-    }
+  try {
+    await db.query('DELETE FROM users WHERE id = $1', [userId]);
     res.json({ message: 'User deleted successfully' });
-  });
+  } catch (err) {
+    res.status(500).json({ error: 'Could not delete user' });
+  }
 });
 
 module.exports = router;

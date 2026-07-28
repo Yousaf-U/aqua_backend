@@ -43,55 +43,56 @@ app.post('/api/signup', async (req, res) => {
   try {
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    db.run(
-      'INSERT INTO users (username, email, password) VALUES (?, ?, ?)',
-      [username, email, hashedPassword],
-      function(err) {
-        if (err) {
-          return res.status(400).json({ error: 'Username or email already exists' });
-        }
-        res.json({ message: 'User created successfully!', userId: this.lastID });
-      }
+    const result = await db.query(
+      'INSERT INTO users (username, email, password) VALUES ($1, $2, $3) RETURNING id',
+      [username, email, hashedPassword]
     );
+
+    res.json({ message: 'User created successfully!', userId: result.rows[0].id });
   } catch (err) {
+    if (err.code === '23505') {
+      return res.status(400).json({ error: 'Username or email already exists' });
+    }
     res.status(500).json({ error: 'Server error' });
   }
 });
 
 // ===== LOGIN ROUTE =====
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
   const { email, password } = req.body;
 
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required' });
   }
 
-  db.get(
-    'SELECT * FROM users WHERE email = ?',
-    [email],
-    async (err, user) => {
-      if (err || !user) {
-        return res.status(401).json({ error: 'Invalid email or password' });
-      }
+  try {
+    const result = await db.query('SELECT * FROM users WHERE email = $1', [email]);
 
-      const isMatch = await bcrypt.compare(password, user.password);
-      if (!isMatch) {
-        return res.status(401).json({ error: 'Invalid email or password' });
-      }
-
-      const token = jwt.sign(
-        { id: user.id, username: user.username, email: user.email },
-        JWT_SECRET,
-        { expiresIn: '7d' }
-      );
-
-      res.json({
-        message: 'Login successful!',
-        token: token,
-        user: { id: user.id, username: user.username, email: user.email }
-      });
+    if (result.rows.length === 0) {
+      return res.status(401).json({ error: 'Invalid email or password' });
     }
-  );
+
+    const user = result.rows[0];
+    const isMatch = await bcrypt.compare(password, user.password);
+
+    if (!isMatch) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    const token = jwt.sign(
+      { id: user.id, username: user.username, email: user.email },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    res.json({
+      message: 'Login successful!',
+      token: token,
+      user: { id: user.id, username: user.username, email: user.email }
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
 // ===== PROTECTED ROUTE (Dashboard) =====
