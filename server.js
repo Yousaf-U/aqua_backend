@@ -1,0 +1,149 @@
+require('dotenv').config();
+
+const express = require('express');
+const app = express();
+const PORT = 5000;
+const db = require('./database');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const adminRoutes = require('./admin');
+const productRoutes = require('./products');
+const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+
+const JWT_SECRET = 'your-super-secret-key-change-this';
+
+// ===== ENABLE CORS =====
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(200);
+  }
+  next();
+});
+
+app.use(express.json());
+
+// ===== TEST ROUTE =====
+app.get('/', (req, res) => {
+  res.json({ message: 'Aquamarine API is running!' });
+});
+
+// ===== SIGNUP ROUTE =====
+app.post('/api/signup', async (req, res) => {
+  const { username, email, password } = req.body;
+
+  if (!username || !email || !password) {
+    return res.status(400).json({ error: 'All fields are required' });
+  }
+
+  try {
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    db.run(
+      'INSERT INTO users (username, email, password) VALUES (?, ?, ?)',
+      [username, email, hashedPassword],
+      function(err) {
+        if (err) {
+          return res.status(400).json({ error: 'Username or email already exists' });
+        }
+        res.json({ message: 'User created successfully!', userId: this.lastID });
+      }
+    );
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ===== LOGIN ROUTE =====
+app.post('/api/login', (req, res) => {
+  const { email, password } = req.body;
+
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required' });
+  }
+
+  db.get(
+    'SELECT * FROM users WHERE email = ?',
+    [email],
+    async (err, user) => {
+      if (err || !user) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      const isMatch = await bcrypt.compare(password, user.password);
+      if (!isMatch) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      const token = jwt.sign(
+        { id: user.id, username: user.username, email: user.email },
+        JWT_SECRET,
+        { expiresIn: '7d' }
+      );
+
+      res.json({
+        message: 'Login successful!',
+        token: token,
+        user: { id: user.id, username: user.username, email: user.email }
+      });
+    }
+  );
+});
+
+// ===== PROTECTED ROUTE (Dashboard) =====
+app.get('/api/profile', (req, res) => {
+  const token = req.headers.authorization?.split(' ')[1];
+
+  if (!token) {
+    return res.status(401).json({ error: 'No token provided' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    res.json({ user: decoded });
+  } catch (err) {
+    res.status(401).json({ error: 'Invalid token' });
+  }
+});
+
+// ===== ADMIN ROUTES =====
+app.use('/api/admin', adminRoutes);
+
+// ===== PRODUCT ROUTES =====
+app.use('/api/products', productRoutes);
+
+// ===== CREATE CHECKOUT SESSION (STRIPE - FIXED) =====
+app.post('/api/create-checkout-session', async (req, res) => {
+  try {
+    const { items } = req.body;
+
+    const lineItems = items.map(item => ({
+      price_data: {
+        currency: 'usd',
+        product_data: {
+          name: item.name,
+        },
+        unit_amount: Math.round(item.price * 100),
+      },
+      quantity: item.quantity,
+    }));
+
+    const session = await stripe.checkout.sessions.create({
+      line_items: lineItems,
+      mode: 'payment',
+      managed_payments: { enabled: false },
+      success_url: 'http://localhost:8000/success.html',
+      cancel_url: 'http://localhost:8000/cart.html',
+    });
+
+    res.json({ url: session.url });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.listen(PORT, () => {
+  console.log(`🚀 Server running on http://localhost:${PORT}`);
+});
