@@ -2,7 +2,7 @@ require('dotenv').config();
 
 const express = require('express');
 const app = express();
-const PORT = 5000;
+const PORT = process.env.PORT || 5000;
 const db = require('./database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -114,7 +114,7 @@ app.use('/api/admin', adminRoutes);
 // ===== PRODUCT ROUTES =====
 app.use('/api/products', productRoutes);
 
-// ===== CREATE CHECKOUT SESSION (STRIPE - FIXED) =====
+// ===== CREATE CHECKOUT SESSION (STRIPE) =====
 app.post('/api/create-checkout-session', async (req, res) => {
   try {
     const { items } = req.body;
@@ -134,8 +134,8 @@ app.post('/api/create-checkout-session', async (req, res) => {
       line_items: lineItems,
       mode: 'payment',
       managed_payments: { enabled: false },
-      success_url: 'http://localhost:8000/success.html',
-      cancel_url: 'http://localhost:8000/cart.html',
+      success_url: 'https://imuxm.cc.cd/success.html',
+      cancel_url: 'https://imuxm.cc.cd/cart.html',
     });
 
     res.json({ url: session.url });
@@ -144,6 +144,6 @@ app.post('/api/create-checkout-session', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`🚀 Server running on port ${PORT}`);
 });

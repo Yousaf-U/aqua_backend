@@ -1,6 +1,7 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
+// Use a writable directory on Railway
 const dbPath = path.join(__dirname, 'aquamarine.db');
 const db = new sqlite3.Database(dbPath);
 
