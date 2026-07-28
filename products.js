@@ -22,7 +22,7 @@ function isAdmin(req, res, next) {
 
 // ===== GET ALL PRODUCTS (Public) =====
 router.get('/', (req, res) => {
-  db.all('SELECT * FROM products ORDER BY created_at DESC', (err, rows) => {
+  db.all('SELECT * FROM products', (err, rows) => {
     if (err) {
       return res.status(500).json({ error: 'Database error' });
     }
