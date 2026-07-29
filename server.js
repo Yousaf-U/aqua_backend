@@ -1,20 +1,17 @@
-console.log("🚀 Starting server...");
+import express from 'npm:express@4.18.2';
+import { Pool } from 'npm:pg@8.11.0';
+import bcrypt from 'npm:bcryptjs@2.4.3';
+import jwt from 'npm:jsonwebtoken@9.0.0';
+import Stripe from 'npm:stripe@14.0.0';
+import adminRoutes from './admin.js';
+import productRoutes from './products.js';
 
-require('dotenv').config();
-
-const express = require('express');
 const app = express();
-const PORT = process.env.PORT || 5000;
-const db = require('./database');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const adminRoutes = require('./admin');
-const productRoutes = require('./products');
-const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
-
+const PORT = 8080;
 const JWT_SECRET = 'your-super-secret-key-change-this';
+const stripe = new Stripe(Deno.env.get('STRIPE_SECRET_KEY'));
 
-// ===== CORS =====
+// ===== ENABLE CORS =====
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
@@ -25,12 +22,39 @@ app.use((req, res, next) => {
 
 app.use(express.json());
 
-// ===== TEST ROUTE =====
+// ===== DATABASE CONNECTION =====
+const pool = new Pool({
+  connectionString: Deno.env.get('DATABASE_URL'),
+  ssl: { rejectUnauthorized: false }
+});
+
+// ===== CREATE TABLES =====
+await pool.query(`
+  CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    username TEXT UNIQUE NOT NULL,
+    email TEXT UNIQUE NOT NULL,
+    password TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+
+await pool.query(`
+  CREATE TABLE IF NOT EXISTS products (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT,
+    price REAL NOT NULL,
+    image_url TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+
+// ===== ROUTES =====
 app.get('/', (req, res) => {
   res.json({ message: 'Aquamarine API is running!' });
 });
 
-// ===== SIGNUP =====
 app.post('/api/signup', async (req, res) => {
   const { username, email, password } = req.body;
   if (!username || !email || !password) {
@@ -39,7 +63,7 @@ app.post('/api/signup', async (req, res) => {
 
   try {
     const hashedPassword = await bcrypt.hash(password, 10);
-    const result = await db.query(
+    const result = await pool.query(
       'INSERT INTO users (username, email, password) VALUES ($1, $2, $3) RETURNING id',
       [username, email, hashedPassword]
     );
@@ -52,7 +76,6 @@ app.post('/api/signup', async (req, res) => {
   }
 });
 
-// ===== LOGIN =====
 app.post('/api/login', async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) {
@@ -60,7 +83,7 @@ app.post('/api/login', async (req, res) => {
   }
 
   try {
-    const result = await db.query('SELECT * FROM users WHERE email = $1', [email]);
+    const result = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
     if (result.rows.length === 0) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
@@ -87,7 +110,6 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
-// ===== PROFILE =====
 app.get('/api/profile', (req, res) => {
   const token = req.headers.authorization?.split(' ')[1];
   if (!token) return res.status(401).json({ error: 'No token provided' });
@@ -100,13 +122,6 @@ app.get('/api/profile', (req, res) => {
   }
 });
 
-// ===== ADMIN ROUTES =====
-app.use('/api/admin', adminRoutes);
-
-// ===== PRODUCT ROUTES =====
-app.use('/api/products', productRoutes);
-
-// ===== STRIPE CHECKOUT =====
 app.post('/api/create-checkout-session', async (req, res) => {
   try {
     const { items } = req.body;
@@ -133,6 +148,78 @@ app.post('/api/create-checkout-session', async (req, res) => {
   }
 });
 
-app.listen(PORT, '0.0.0.0', () => {
+// ===== ADMIN ROUTES =====
+app.get('/api/admin/users', async (req, res) => {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'No token provided' });
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const result = await pool.query('SELECT id, username, email, created_at FROM users ORDER BY id DESC');
+    res.json({ users: result.rows });
+  } catch (err) {
+    res.status(401).json({ error: 'Invalid token' });
+  }
+});
+
+app.delete('/api/admin/users/:id', async (req, res) => {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'No token provided' });
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    await pool.query('DELETE FROM users WHERE id = $1', [req.params.id]);
+    res.json({ message: 'User deleted successfully' });
+  } catch (err) {
+    res.status(401).json({ error: 'Invalid token' });
+  }
+});
+
+// ===== PRODUCT ROUTES =====
+app.get('/api/products', async (req, res) => {
+  try {
+    const result = await pool.query('SELECT * FROM products ORDER BY id DESC');
+    res.json({ products: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: 'Database error' });
+  }
+});
+
+app.post('/api/products', async (req, res) => {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'No token provided' });
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const { name, description, price, image_url } = req.body;
+    if (!name || !price) {
+      return res.status(400).json({ error: 'Name and price are required' });
+    }
+
+    const result = await pool.query(
+      'INSERT INTO products (name, description, price, image_url) VALUES ($1, $2, $3, $4) RETURNING id',
+      [name, description, price, image_url || '']
+    );
+    res.json({ message: 'Product added successfully!', productId: result.rows[0].id });
+  } catch (err) {
+    res.status(401).json({ error: 'Invalid token' });
+  }
+});
+
+app.delete('/api/products/:id', async (req, res) => {
+  const token = req.headers.authorization?.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'No token provided' });
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
+    res.json({ message: 'Product deleted successfully' });
+  } catch (err) {
+    res.status(401).json({ error: 'Invalid token' });
+  }
+});
+
+// ===== START SERVER =====
+app.listen(PORT, () => {
   console.log(`✅ Server running on port ${PORT}`);
 });
