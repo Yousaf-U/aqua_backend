@@ -1,8 +1,8 @@
-import express from 'npm:express@4.18.2';
-import { Pool } from 'npm:pg@8.11.0';
-import bcrypt from 'npm:bcryptjs@2.4.3';
-import jwt from 'npm:jsonwebtoken@9.0.0';
-import Stripe from 'npm:stripe@14.0.0';
+import express from 'express';
+import { Pool } from 'pg';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import Stripe from 'stripe';
 import adminRoutes from './admin.js';
 import productRoutes from './products.js';
 
