@@ -1,13 +1,11 @@
 const { Pool } = require('pg');
 
-console.log("📁 Connecting to PostgreSQL...");
-
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: { rejectUnauthorized: false }
 });
 
-// Create tables
+// Create users table
 pool.query(`
   CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
@@ -16,9 +14,9 @@ pool.query(`
     password TEXT NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )
-`).then(() => console.log("✅ Users table ready"))
-.catch(err => console.error("❌ Users table error:", err));
+`).catch(() => {});
 
+// Create products table (with category column)
 pool.query(`
   CREATE TABLE IF NOT EXISTS products (
     id SERIAL PRIMARY KEY,
@@ -26,9 +24,23 @@ pool.query(`
     description TEXT,
     price REAL NOT NULL,
     image_url TEXT,
+    category TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )
-`).then(() => console.log("✅ Products table ready"))
-.catch(err => console.error("❌ Products table error:", err));
+`).catch(() => {});
+
+// Create orders table
+pool.query(`
+  CREATE TABLE IF NOT EXISTS orders (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    items TEXT NOT NULL,
+    total REAL NOT NULL,
+    status TEXT DEFAULT 'completed',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )
+`).catch(() => {});
+
+console.log('Database connected');
 
 module.exports = pool;

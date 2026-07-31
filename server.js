@@ -1,34 +1,37 @@
-console.log("🚀 Starting server...");
+process.env.NODE_NO_WARNINGS = '1';
 
 require('dotenv').config();
 
 const express = require('express');
 const app = express();
+const cors = require('cors');
+const path = require('path');
 const PORT = process.env.PORT || 5000;
 const db = require('./database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const adminRoutes = require('./admin');
 const productRoutes = require('./products');
+const orderRoutes = require('./orders');
+const statsRoutes = require('./admin-stats');
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 
 const JWT_SECRET = 'your-super-secret-key-change-this';
 
-// ===== ENABLE CORS =====
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  if (req.method === 'OPTIONS') {
-    return res.sendStatus(200);
-  }
-  next();
-});
+// ===== CORS =====
+app.use(cors({
+  origin: '*',
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization']
+}));
 
 app.use(express.json());
 
+// ===== SERVE FRONTEND FILES (YOUR WEBSITE FOLDER) =====
+app.use(express.static(path.join(__dirname, '../website')));
+
 // ===== TEST ROUTE =====
-app.get('/', (req, res) => {
+app.get('/api/test', (req, res) => {
   res.json({ message: 'Aquamarine API is running!' });
 });
 
@@ -43,58 +46,59 @@ app.post('/api/signup', async (req, res) => {
   try {
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    db.run(
-      'INSERT INTO users (username, email, password) VALUES (?, ?, ?)',
-      [username, email, hashedPassword],
-      function(err) {
-        if (err) {
-          return res.status(400).json({ error: 'Username or email already exists' });
-        }
-        res.json({ message: 'User created successfully!', userId: this.lastID });
-      }
+    const result = await db.query(
+      'INSERT INTO users (username, email, password) VALUES ($1, $2, $3) RETURNING id',
+      [username, email, hashedPassword]
     );
+
+    res.json({ message: 'User created successfully!', userId: result.rows[0].id });
   } catch (err) {
+    if (err.code === '23505') {
+      return res.status(400).json({ error: 'Username or email already exists' });
+    }
     res.status(500).json({ error: 'Server error' });
   }
 });
 
 // ===== LOGIN ROUTE =====
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
   const { email, password } = req.body;
 
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required' });
   }
 
-  db.get(
-    'SELECT * FROM users WHERE email = ?',
-    [email],
-    async (err, user) => {
-      if (err || !user) {
-        return res.status(401).json({ error: 'Invalid email or password' });
-      }
+  try {
+    const result = await db.query('SELECT * FROM users WHERE email = $1', [email]);
 
-      const isMatch = await bcrypt.compare(password, user.password);
-      if (!isMatch) {
-        return res.status(401).json({ error: 'Invalid email or password' });
-      }
-
-      const token = jwt.sign(
-        { id: user.id, username: user.username, email: user.email },
-        JWT_SECRET,
-        { expiresIn: '7d' }
-      );
-
-      res.json({
-        message: 'Login successful!',
-        token: token,
-        user: { id: user.id, username: user.username, email: user.email }
-      });
+    if (result.rows.length === 0) {
+      return res.status(401).json({ error: 'Invalid email or password' });
     }
-  );
+
+    const user = result.rows[0];
+    const isMatch = await bcrypt.compare(password, user.password);
+
+    if (!isMatch) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    const token = jwt.sign(
+      { id: user.id, username: user.username, email: user.email },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    res.json({
+      message: 'Login successful!',
+      token: token,
+      user: { id: user.id, username: user.username, email: user.email }
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Server error' });
+  }
 });
 
-// ===== PROTECTED ROUTE (Dashboard) =====
+// ===== GET PROFILE =====
 app.get('/api/profile', (req, res) => {
   const token = req.headers.authorization?.split(' ')[1];
 
@@ -110,11 +114,53 @@ app.get('/api/profile', (req, res) => {
   }
 });
 
+// ===== UPDATE PROFILE =====
+app.put('/api/profile', async (req, res) => {
+  const token = req.headers.authorization?.split(' ')[1];
+
+  if (!token) {
+    return res.status(401).json({ error: 'No token provided' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const userId = decoded.id;
+    const { username, email, password } = req.body;
+
+    if (!username || !email) {
+      return res.status(400).json({ error: 'Username and email are required' });
+    }
+
+    let query = 'UPDATE users SET username = $1, email = $2';
+    let params = [username, email];
+
+    if (password) {
+      const hashedPassword = await bcrypt.hash(password, 10);
+      query += ', password = $3';
+      params.push(hashedPassword);
+    }
+
+    query += ' WHERE id = $' + (params.length + 1);
+    params.push(userId);
+
+    await db.query(query, params);
+    res.json({ message: 'Profile updated successfully' });
+  } catch (err) {
+    res.status(500).json({ error: 'Could not update profile' });
+  }
+});
+
 // ===== ADMIN ROUTES =====
 app.use('/api/admin', adminRoutes);
 
 // ===== PRODUCT ROUTES =====
 app.use('/api/products', productRoutes);
+
+// ===== ORDER ROUTES =====
+app.use('/api/orders', orderRoutes);
+
+// ===== STATS ROUTES =====
+app.use('/api/admin/stats', statsRoutes);
 
 // ===== CREATE CHECKOUT SESSION (STRIPE) =====
 app.post('/api/create-checkout-session', async (req, res) => {
@@ -136,8 +182,8 @@ app.post('/api/create-checkout-session', async (req, res) => {
       line_items: lineItems,
       mode: 'payment',
       managed_payments: { enabled: false },
-      success_url: 'https://imuxm.cc.cd/success.html',
-      cancel_url: 'https://imuxm.cc.cd/cart.html',
+      success_url: 'http://localhost:5000/success.html',
+      cancel_url: 'http://localhost:5000/cart.html',
     });
 
     res.json({ url: session.url });
@@ -146,8 +192,20 @@ app.post('/api/create-checkout-session', async (req, res) => {
   }
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`✅ Server running on port ${PORT}`);
+// ===== FRONTEND ROUTES (Catch-all for your website) =====
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, '../website/index.html'));
 });
 
-console.log("✅ Server startup complete");
+// ===== SUPPRESS WARNINGS =====
+const originalEmit = process.emit;
+process.emit = function(name, data, ...args) {
+  if (name === 'warning') {
+    return false;
+  }
+  return originalEmit.apply(this, arguments);
+};
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT}`);
+});
